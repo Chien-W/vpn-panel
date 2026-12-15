@@ -1,0 +1,48 @@
+# Build outputs
+/bin/
+*.exe
+*.out
+*.test
+
+# Local config & runtime data
+config.yaml
+*.local.yaml
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# OS & editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Private subscription template and TLS material
+clash.template.yaml
+*.pem
+*.key
+.htpasswd
+
+# Deployment overrides, secrets and runtime exports
+.env
+.env.*
+*.xdb
+*.crt
+*.pfx
+*.p12
+*.sqlite*
+*.db-*
+*.bak
+*.log
+*.local.yml
+config.yml
+config.*.yaml
+!config.example.yaml
+clash*.yaml
+clash*.yml
+/backups/
+/private/

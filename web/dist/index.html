@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VPN Panel</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- FIRST-TIME SETUP WIZARD -->
+  <div id="setup-view" class="login-wrap hidden">
+    <form class="login-card" id="setup-form">
+      <div class="login-logo">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      </div>
+      <h1>初始化管理员账号</h1>
+      <p>首次启动检测到 SQLite3 尚未配置管理员。请输入服务器日志中的一次性授权码并设置账号密码。</p>
+      <div class="err-box hidden" id="setup-err"></div>
+      <div class="field">
+        <label>一次性初始化授权码（journalctl -u vpn-panel 查看）</label>
+        <input class="input mono" id="s-token" autocomplete="off" placeholder="32 位 hex 授权码" required>
+      </div>
+      <div class="field">
+        <label>管理员用户名（小写字母/数字/短横线）</label>
+        <input class="input" id="s-user" autocomplete="username" value="admin" required>
+      </div>
+      <div class="field">
+        <label>设置密码（至少 8 位）</label>
+        <input class="input" id="s-pass" type="password" autocomplete="new-password" minlength="8" required>
+      </div>
+      <div class="field">
+        <label>确认密码</label>
+        <input class="input" id="s-pass2" type="password" autocomplete="new-password" minlength="8" required>
+      </div>
+      <button class="btn btn-primary btn-full" type="submit">完成初始化并进入面板</button>
+    </form>
+  </div>
+
+  <!-- LOGIN -->
+  <div id="login-view" class="login-wrap hidden">
+    <form class="login-card" id="login-form">
+      <div class="login-logo">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      </div>
+      <h1>VPN Panel</h1>
+      <div class="err-box hidden" id="login-err"></div>
+      <div class="field">
+        <label>用户名</label>
+        <input class="input" id="l-user" autocomplete="username" value="admin" required>
+      </div>
+      <div class="field">
+        <label>密码</label>
+        <input class="input" id="l-pass" type="password" autocomplete="current-password" required>
+      </div>
+      <button class="btn btn-primary btn-full" type="submit">登录控制台</button>
+    </form>
+  </div>
+
+  <!-- MAIN APP -->
+  <div id="app-view" class="app hidden">
+    <aside class="sidebar">
+      <div>
+        <div class="brand">
+          <div class="brand-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </div>
+          <div>
+            <div class="brand-name">VPN Panel</div>
+            <div class="brand-sub" id="sb-user">admin</div>
+          </div>
+        </div>
+        <nav class="nav">
+          <button class="nav-item active" data-tab="overview">系统概览</button>
+          <button class="nav-item" data-tab="users">用户与订阅 <span class="badge" id="b-users">0</span></button>
+          <button class="nav-item" data-tab="online">设备监控 <span class="badge" id="b-online">0</span></button>
+          <button class="nav-item" data-tab="security">安全审计 <span class="badge" id="b-bans">0</span></button>
+        </nav>
+      </div>
+      <div class="side-footer">
+        <div class="svc-row"><span>Xray Main</span><span id="svc-xray">-</span></div>
+        <div class="svc-row"><span>Xray Secondary</span><span id="svc-xray-secondary">-</span></div>
+        <div class="svc-row"><span>Hysteria2</span><span id="svc-hy2">-</span></div>
+        <div class="svc-row"><span>面板内存</span><span class="mono" id="svc-mem">-</span></div>
+        <button class="btn btn-full btn-logout" id="btn-logout">退出登录</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- OVERVIEW -->
+      <section id="view-overview" class="view active">
+        <div class="page-hdr">
+          <div>
+            <div class="page-title">系统概览</div>
+            <div class="page-sub"><span id="sampling"></span>Xray + Hysteria2</div>
+          </div>
+          <div class="seg" id="range-seg" role="group" aria-label="统计范围">
+            <button data-days="1" class="active">近 1 日</button>
+            <button data-days="7">近 7 日</button>
+            <button data-days="30">近 30 日</button>
+            <button id="custom-toggle" aria-expanded="false" aria-controls="custom-range">自定义</button>
+          </div>
+        </div>
+        <form id="custom-range" class="card hidden">
+          <label>开始<input type="datetime-local" id="range-start" required></label>
+          <label>结束<input type="datetime-local" id="range-end" required></label>
+          <button class="btn btn-primary" type="submit">应用</button>
+          <button class="btn" id="cancel-range" type="button">收起</button>
+          <span id="range-zone" class="muted"></span>
+        </form>
+        <div class="period-line">
+          <button id="range-back" class="btn hidden">← 返回</button>
+          <span class="muted" id="range-caption" aria-live="polite"></span>
+        </div>
+
+        <div class="hero-grid">
+          <div class="card">
+            <div class="card-row-hdr">
+              <strong id="traffic-total">近 1 日上下行总计</strong>
+              <span class="mono muted" id="today-total">今日 -</span>
+            </div>
+            <div class="stat-pair">
+              <div class="stat-box">
+                <div class="stat-lbl">下行 (DL)</div>
+                <div class="stat-num" id="wk-dl">-</div>
+                <div class="stat-meta" id="td-dl">今日 -</div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-lbl">上行 (UL)</div>
+                <div class="stat-num" id="wk-ul">-</div>
+                <div class="stat-meta" id="td-ul">今日 -</div>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-row-hdr">
+              <strong>VPS 实时负载</strong>
+              <span class="mono muted" id="os-arch">-</span>
+            </div>
+            <div class="rings" id="rings-box"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-row-hdr mb-10 chart-header">
+            <strong id="traffic-heading">每小时上下行流量</strong>
+            <span class="mono muted" id="chart-tip">悬停查看明细</span>
+          </div>
+          <div class="plot-scroll">
+            <svg id="area-svg" width="100%" height="200" viewBox="0 0 700 200" aria-label="上下行流量趋势"></svg>
+          </div>
+          <div class="plot-foot">
+            <span><i class="dot dl-key"></i>下行　<i class="dot dot-ok"></i>上行</span>
+            <span id="plot-help"></span>
+          </div>
+          <details id="traffic-records" open>
+            <summary id="records-label">小时记录</summary>
+            <div class="records-scroll">
+              <table>
+                <thead><tr><th id="record-unit">时段</th><th>下行</th><th>上行</th><th>合计</th></tr></thead>
+                <tbody id="traffic-rows"></tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- USERS -->
+      <section id="view-users" class="view">
+        <div class="page-hdr">
+          <div>
+            <div class="page-title">用户与专属订阅</div>
+            <div class="page-sub">账号开关控制全部设备。展开「管理设备」可单独发放、停用或更换凭据。</div>
+          </div>
+          <button class="btn btn-primary" id="btn-open-add">+ 新建用户</button>
+        </div>
+        <div class="card">
+          <div class="add-drawer" id="add-drawer">
+            <input class="input w-140" id="f-user" placeholder="用户名 (小写)">
+            <input class="input w-150" id="f-note" placeholder="账号备注">
+            <input class="input w-150" id="f-quota" type="number" min="0" placeholder="月配额 GiB (0不限)">
+            <button class="btn btn-primary" id="btn-create">创建并同步</button>
+          </div>
+          <table>
+            <thead>
+              <tr><th>用户</th><th>今日 (↓/↑)</th><th>本月 / 配额</th><th>启用</th><th class="text-right">操作</th></tr>
+            </thead>
+            <tbody id="users-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ONLINE -->
+      <section id="view-online" class="view">
+        <div class="page-hdr">
+          <div>
+            <div class="page-title">设备监控</div>
+            <div class="page-sub" id="monitor-time">等待采样</div>
+          </div>
+          <div class="device-tools">
+            <select id="monitor-device" class="input" aria-label="筛选设备"><option value="">全部设备</option></select>
+            <select id="usage-user" class="input hidden" aria-label="筛选用户"><option value="">全部用户</option></select>
+            <button class="btn" id="refresh-ip">刷新</button>
+          </div>
+        </div>
+        <div id="monitor-stats"></div>
+        <div id="monitor-alert" class="hidden" role="status"></div>
+        <div class="seg" id="monitor-tabs">
+          <button data-mode="overview" class="active">设备概览</button>
+          <button data-mode="live">实时连接</button>
+          <button data-mode="bytes">流量统计</button>
+          <button data-mode="history">历史记录</button>
+        </div>
+        <div class="card monitor-card">
+          <div id="usage-group" class="seg hidden" role="group" aria-label="流量统计维度">
+            <button data-group="device" class="active">按用户 / 设备</button>
+            <button data-group="user">按用户</button>
+          </div>
+          <div class="monitor-scroll">
+            <table><thead id="monitor-head"></thead><tbody id="monitor-body"></tbody></table>
+          </div>
+          <div id="monitor-note" class="ip-note muted"></div>
+        </div>
+        <div class="card ip-card" id="fetch-card">
+          <div class="card-row-hdr mb-10">
+            <div class="device-tools">
+              <strong id="ip-total" aria-live="polite">订阅来源 IP</strong>
+              <button class="day-link hidden" id="clear-source">全部设备</button>
+            </div>
+            <div class="device-tools">
+              <span class="muted" id="online-summary"></span>
+              <div class="seg" id="source-range" role="group" aria-label="按最近拉取时间筛选订阅来源">
+                <button class="active" data-days="7" aria-pressed="true">近 7 天</button>
+                <button data-days="30" aria-pressed="false">近 30 天</button>
+                <button data-days="90" aria-pressed="false">近 90 天</button>
+              </div>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr><th>用户</th><th>来源 IP 与网络</th><th>客户端与系统</th><th>累计拉取</th><th>最近拉取</th><th>操作</th></tr>
+            </thead>
+            <tbody id="online-tbody"></tbody>
+          </table>
+          <button class="btn hidden" id="more-sources">显示更多</button>
+          <div class="ip-note muted">按最近拉取时间筛选，连续 90 天未拉取的来源自动清理。次数为该来源累计值，≥ 表示旧记录可确认的下限。出口可能为代理，设备信息由客户端上报。</div>
+        </div>
+      </section>
+
+      <!-- SECURITY -->
+      <section id="view-security" class="view">
+        <div class="page-hdr">
+          <div>
+            <div class="page-title">安全审计与防爆破封禁</div>
+            <div class="page-sub">阶梯封禁：连续失败 5 次封 15 分钟 · 10 次封 1 小时 · 15 次封 24 小时</div>
+          </div>
+        </div>
+        <div class="card">
+          <strong class="block-title">当前封禁 IP / 网段</strong>
+          <table>
+            <thead><tr><th>IP / 网段</th><th>失败次数</th><th>解封时间</th><th class="text-right">操作</th></tr></thead>
+            <tbody id="bans-tbody"></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <div class="card-row-hdr">
+            <strong>操作审计</strong>
+            <span class="muted">保留 90 天 · 由新到旧</span>
+          </div>
+          <form id="audit-filters">
+            <select class="input" id="audit-category" aria-label="操作类型">
+              <option value="">全部操作</option><option value="auth">登录与认证</option>
+              <option value="user">用户管理</option><option value="device">设备管理</option>
+              <option value="sub">订阅链接</option><option value="security">解封</option>
+            </select>
+            <select class="input" id="audit-status" aria-label="操作结果">
+              <option value="">全部结果</option><option value="1">成功</option><option value="0">失败</option>
+            </select>
+            <input type="search" id="audit-query" class="input" placeholder="账号、设备或来源 IP" aria-label="搜索账号、设备或来源 IP" maxlength="100">
+            <button class="btn btn-primary" type="submit">查询</button>
+            <button class="btn" type="button" id="audit-reset">重置</button>
+            <button class="btn" type="button" id="audit-refresh">刷新</button>
+          </form>
+          <div class="records-scroll audit-scroll">
+            <table>
+              <thead><tr><th>时间 / 来源 IP</th><th>操作账号</th><th>操作</th><th>操作对象</th><th>结果</th><th>原因 / 详情</th></tr></thead>
+              <tbody id="audits-tbody"></tbody>
+            </table>
+          </div>
+          <div class="audit-pages">
+            <span id="audit-count" class="muted" aria-live="polite"></span>
+            <button id="audit-prev" class="btn" disabled>上一页</button>
+            <button id="audit-next" class="btn" disabled>下一页</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="usage-dialog" aria-labelledby="usage-title">
+    <div class="page-hdr">
+      <strong id="usage-title" class="page-title"></strong>
+      <button class="btn" id="usage-close" autofocus>关闭</button>
+    </div>
+    <div id="usage-message" role="status"></div>
+    <div id="usage-panel" class="hidden">
+      <div class="page-hdr" id="usage-controls">
+        <label>指定日期 <input type="date" id="usage-date"></label>
+      </div>
+      <div class="hidden" id="usage-notice"></div>
+    </div>
+  </dialog>
+  <div class="toast" id="toast"></div>
+  <script src="/monitor.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

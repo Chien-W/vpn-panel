@@ -1,0 +1,31 @@
+# 最小模板。部署前修改域名和端口，并按实际入站补充其他节点。
+mixed-port: 7890
+allow-lan: false
+mode: rule
+proxies:
+  - name: Primary-HY2
+    type: hysteria2
+    server: edge.example.com
+    port: 443
+    password: {{yamlQuote (printf "%s:%s" (.Account.Hy false).Name (.Account.Hy false).Password)}}
+    sni: edge.example.com
+  - name: Secondary-HY2
+    type: hysteria2
+    server: edge.example.com
+    port: 443
+    password: {{yamlQuote (printf "%s:%s" (.Account.Hy true).Name (.Account.Hy true).Password)}}
+    sni: edge.example.com
+  - name: CDN-WS
+    type: vless
+    server: cdn.example.com
+    port: 443
+    uuid: {{yamlQuote (.Account.UUID "entry-ws")}}
+    network: ws
+    tls: true
+    servername: cdn.example.com
+    ws-opts:
+      path: /example-ws
+proxy-groups:
+  - {name: Proxy, type: select, proxies: [Primary-HY2, Secondary-HY2, CDN-WS]}
+rules:
+  - MATCH,Proxy

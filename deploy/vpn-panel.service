@@ -1,0 +1,18 @@
+[Unit]
+Description=Lightweight Go VPN Management & Traffic Panel
+After=network-online.target xray.service hysteria-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/vpn-panel
+ExecStart=/opt/vpn-panel/vpn-panel -config /etc/vpn-panel/config.yaml
+Restart=on-failure
+RestartSec=5
+MemoryMax=96M
+ProtectHome=read-only
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

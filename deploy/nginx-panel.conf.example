@@ -1,0 +1,43 @@
+# 管理站点，仅限内网。公共订阅使用 nginx-subscription.conf.example。
+# 1. 已通过首次引导在 SQLite3 中创建高强度管理员账号
+# 2. config.yaml 中 server.secure_cookie = true，server.dev_mode = false
+# 3. 已配置管理域名证书，且下方 allow 仅包含实际使用的管理网段
+#
+# 在 /etc/nginx/nginx.conf 的 http{} 块中添加限流区：
+#   limit_req_zone $binary_remote_addr zone=panel_login:10m rate=5r/m;
+
+server {
+    listen 127.0.0.1:11443 ssl http2 proxy_protocol;
+    server_name panel.example.com;
+    allow 192.0.2.0/24;
+    allow 2001:db8::/32;
+    deny all;
+    access_log off;
+
+    # 从 stream 层 PROXY protocol 还原真实客户端 IP（防止所有公网用户共享 127.0.0.1 封禁）
+    set_real_ip_from 127.0.0.1;
+    real_ip_header proxy_protocol;
+
+    ssl_certificate     /etc/letsencrypt/live/panel.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/panel.example.com/privkey.pem;
+
+    # 登录与初始化接口：Nginx 层第一道防爆破限流（Go 层另有 SQLite 阶梯封禁）
+    location ~ ^/api/v1/auth/(login|setup)$ {
+        limit_req zone=panel_login burst=5 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:18080;
+        proxy_set_header Host $host;
+        # 覆盖而非追加客户端伪造的 X-Forwarded-For / X-Real-IP
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:18080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}

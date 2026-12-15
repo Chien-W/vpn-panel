@@ -1,0 +1,53 @@
+server:
+  listen_addr: "127.0.0.1:18080"
+  trusted_proxies:
+    - "127.0.0.1"
+    - "::1"
+  secure_cookie: false   # 管理页面使用 HTTPS 时改为 true
+  dev_mode: true         # 本地开发模式（自动填充演示数据，不改动本机 Xray/Hy2）
+
+database:
+  path: "./data/panel.db"
+
+auth:
+  admin_username: "admin"
+  # 留空时使用首次启动的初始化授权码创建管理员
+  admin_password_hash: ""
+  session_ttl: 12h
+  max_failures_per_ip: 5       # 连续失败 5 次触发封禁
+  lockout_base_minutes: 15     # 阶梯封禁：5次->15分钟，10次->60分钟，15次->24小时
+  rate_limit_per_min: 10       # 单 IP 每分钟最多 10 次登录请求
+
+collector:
+  interval_seconds: 300
+  xray_bin: "/usr/local/bin/xray"
+  xray_apis:
+    - name: "xray-main"
+      server: "127.0.0.1:11085"
+    - name: "xray-secondary"
+      server: "127.0.0.1:11086"
+  hysteria_api_url: "http://127.0.0.1:9999"
+  hysteria_secret: ""
+
+syncer:
+  routes:
+    primary: {account_suffix: "-primary", outbound: primary, storage_key: Primary}
+    secondary: {account_suffix: "-secondary", outbound: secondary, storage_key: Secondary}
+  enabled: false               # 生产环境切新前再改为 true
+  xray_main_config: "/etc/xray/config.json"
+  xray_main_service: "xray"
+  xray_secondary_config: "/etc/xray/secondary.json"
+  xray_secondary_service: "xray-secondary"
+  hysteria_config: "/etc/hysteria/config.yaml"
+  hysteria_service: "hysteria-server"
+  xray_main_inbound_tags:
+    - "entry-tcp"
+    - "entry-ws"
+    - "entry-ws-secondary"
+  xray_secondary_inbound_tags:
+    - "secondary-in"
+
+subscription:
+  # 生产示例为 https://sub.example.com，末尾无需追加 /sub
+  public_base_url: "http://127.0.0.1:18080"
+  template_path: "./clash.template.yaml"
