@@ -297,6 +297,17 @@
     </main>
   </div>
 
+  <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-detail delete-note">
+    <h3 id="delete-title"></h3>
+    <p id="delete-detail"></p>
+    <p class="muted" id="delete-note">删除后无法恢复。历史流量和安全审计按原有期限保留。Hysteria2 会断开对应会话，Xray 既有连接可能持续到关闭。</p>
+    <p id="delete-error" role="alert"></p>
+    <div class="delete-actions">
+      <button class="btn" id="delete-cancel" autofocus>取消</button>
+      <button class="btn" id="delete-confirm"></button>
+    </div>
+  </dialog>
+
   <dialog id="usage-dialog" aria-labelledby="usage-title">
     <div class="page-hdr">
       <strong id="usage-title" class="page-title"></strong>

@@ -63,6 +63,7 @@ function showSetup() {
 }
 
 function showLogin() {
+  if (byId("delete-dialog").open) byId("delete-dialog").close();
   if (byId("usage-dialog").open) byId("usage-dialog").close();
   document.getElementById("app-view").classList.add("hidden");
   document.getElementById("setup-view").classList.add("hidden");
@@ -587,7 +588,44 @@ async function refreshIP() {
 document.getElementById("refresh-ip").addEventListener("click", () => refreshIP().catch(err => toast(err.message)));
 
 const expandedDevices = new Set();
-const gatewayNotice = "线路服务会重启，其他设备可能短暂断线并重连。";
+const gatewayNotice = "仅更新相关凭据，不重启共享节点。撤销后，Hysteria2 会断开对应会话，Xray 已建立的连接可能持续到关闭。";
+
+function confirmRemoval(u, device) {
+  const dialog = byId("delete-dialog");
+  const cancel = byId("delete-cancel");
+  const submit = byId("delete-confirm");
+  const error = byId("delete-error");
+  const action = device ? "删除设备" : "删除用户";
+  const target = device ? u.username + " / " + device.label : u.username;
+  byId("delete-title").textContent = action + "「" + target + "」？";
+  byId("delete-detail").textContent = device
+    ? (device.primary ? "原始订阅链接" : "此设备的订阅链接") + "和节点凭据将永久失效。使用这份配置的客户端无法新建连接。账号及其他设备保留。"
+    : "此账号及其全部 " + (u.devices || []).length + " 台设备将被删除，所有订阅链接和节点凭据将永久失效。";
+  cancel.disabled = submit.disabled = false;
+  submit.textContent = "确认" + action;
+  error.textContent = "";
+  cancel.onclick = () => dialog.close();
+  dialog.oncancel = event => { if (submit.disabled) event.preventDefault(); };
+  submit.onclick = async () => {
+    if (submit.disabled || !dialog.open) return;
+    cancel.disabled = submit.disabled = true;
+    submit.textContent = "正在删除…";
+    error.textContent = "";
+    try {
+      await apiFetch("/api/v1/users/" + u.id + (device ? "/devices/" + device.id : ""), {method:"DELETE"});
+    } catch (err) {
+      error.textContent = err.message;
+      cancel.disabled = submit.disabled = false;
+      submit.textContent = "确认" + action;
+      return;
+    }
+    if (!device) expandedDevices.delete(u.id);
+    dialog.close();
+    toast("已删除「" + target + "」");
+    await refreshAll().catch(() => toast("删除已完成，请刷新页面查看最新状态"));
+  };
+  dialog.showModal();
+}
 
 function devicePanel(u) {
   const row = el("tr", "device-panel");
@@ -627,10 +665,10 @@ function devicePanel(u) {
     const label = input.value.trim();
     if (label) mutate(null, { label }, "为「" + label + "」创建独立订阅和节点凭据？");
   });
-  for (const d of u.devices) {
+  if (!u.devices?.length) cell.appendChild(el("div", "muted device-note", "暂无设备，可在上方新增设备。"));
+  for (const d of u.devices || []) {
     const line = cell.appendChild(el("div", "device-line"));
-    const name = line.appendChild(el("strong", "", d.label));
-    if (d.primary) name.appendChild(el("span", "muted", " · 原始链接"));
+    line.appendChild(el("strong", "", d.label));
     const active = d.enabled && u.enabled;
     line.appendChild(el("span", "tag" + (active ? " tag-ok" : ""), !d.enabled ? "已禁用" : active ? "已启用" : "账号停用"));
     const action = (title, fn, danger = false) => {
@@ -652,8 +690,11 @@ function devicePanel(u) {
     action("换密", () => mutate(d, {renew:true},
       "更换「" + d.label + "」的链接和所有节点凭据？旧配置将永久失效，需要重新导入。"), true);
     action(d.enabled ? "禁用" : "启用", () => mutate(d, {enabled:!d.enabled}, d.enabled
-      ? "禁用「" + d.label + "」？共用此配置的所有客户端都将断开且无法重连。"
+      ? "禁用「" + d.label + "」？共用此配置的客户端将无法新建连接。"
       : "恢复「" + d.label + "」的原有凭据？账号也需启用才能使用。"), d.enabled);
+    const remove = action("删除", () => confirmRemoval(u, d), true);
+    remove.classList.add("delete-action");
+    remove.setAttribute("aria-label", "删除设备 " + u.username + " / " + d.label);
   }
   cell.appendChild(el("div", "muted device-note", "每台设备请单独导入自己的链接。共用一条链接的客户端会一起停用，换密后须重新导入。"));
   return row;
@@ -729,7 +770,11 @@ async function refreshAll() {
 
       const tdAct = el("td", "text-right");
       const panel = devicePanel(u);
-      const button = tdAct.appendChild(el("button","btn","管理设备 (" + u.devices.length + ")"));
+      const actions = tdAct.appendChild(el("div","user-actions"));
+      const button = actions.appendChild(el("button","btn","管理设备 (" + (u.devices || []).length + ")"));
+      const remove = actions.appendChild(el("button","btn btn-danger","删除用户"));
+      remove.setAttribute("aria-label", "删除用户 " + u.username);
+      remove.addEventListener("click", () => confirmRemoval(u));
       button.setAttribute("aria-controls",panel.id);
       button.setAttribute("aria-expanded",String(!panel.hidden));
       button.addEventListener("click", () => {
@@ -752,7 +797,7 @@ const auditActions = {
   "user.create":"新增用户", "user.delete":"删除用户", "user.update":"修改用户",
   "user.enable":"启用用户", "user.disable":"禁用用户", "device.create":"新增设备",
   "device.update":"修改设备", "device.rename":"设备改名", "device.enable":"启用设备",
-  "device.disable":"禁用设备", "sub.create":"创建订阅链接", "sub.reset":"重置订阅链接",
+  "device.disable":"禁用设备", "device.delete":"删除设备", "sub.create":"创建订阅链接", "sub.reset":"重置订阅链接",
   "sub.renew":"设备换密", "sub.view":"获取订阅链接", "security.unban":"手动解封"
 };
 const auditReasons = {

@@ -68,6 +68,7 @@ func DefaultRoutes() RoutePair {
 }
 
 type SyncerConfig struct {
+	HysteriaAuthListen       string    `yaml:"hysteria_auth_listen"`
 	Routes                   RoutePair `yaml:"routes"`
 	Enabled                  bool      `yaml:"enabled"`
 	XrayMainConfig           string    `yaml:"xray_main_config"`       // "/etc/xray/config.json"

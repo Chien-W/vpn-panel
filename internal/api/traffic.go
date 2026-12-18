@@ -31,7 +31,7 @@ func (s *Server) trafficRange(w http.ResponseWriter, r *http.Request, now time.T
 			return
 		}
 		var owner int64
-		if err = s.store.DB.QueryRow("SELECT user_id FROM devices WHERE id=?", did).Scan(&owner); err != nil || (uid != 0 && uid != owner) {
+		if err = s.store.DB.QueryRow("SELECT user_id FROM usage_devices WHERE id=?", did).Scan(&owner); err != nil || (uid != 0 && uid != owner) {
 			invalid("设备与用户不匹配")
 			return
 		}

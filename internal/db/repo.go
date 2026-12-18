@@ -5,14 +5,13 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 )
 
 type User struct {
-	Devices        []Device  `json:"devices,omitempty"`
+	Devices        []Device  `json:"devices"`
 	DeviceID       int64     `json:"-"`
 	Owner          string    `json:"-"`
 	Routes         Routes    `json:"-"`
@@ -271,13 +270,13 @@ func (s *Store) UpdateUser(id int64, displayName, note *string, enabled *bool, q
 
 func (s *Store) ResetSubToken(id int64) (string, error) {
 	tok := RandomHex(16)
-	res, err := s.userConn().Exec(`UPDATE users SET sub_token = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, tok, id)
+	res, err := s.userConn().Exec(`UPDATE users SET sub_token = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND EXISTS (SELECT 1 FROM devices WHERE user_id=users.id AND is_primary=1)`, tok, id)
 	if err != nil {
 		return "", err
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return "", fmt.Errorf("user not found")
+		return "", sql.ErrNoRows
 	}
 	return tok, nil
 }
@@ -553,7 +552,7 @@ func (s *Store) listIPActivities(limit int, subscriptionsOnly bool) ([]IPActivit
             UNION ALL
             SELECT user_id,client_ip,'','sub-fetch',client_ua,last_seen_at,0,first_seen_at,fetch_count,device_id FROM device_fetches
         ) a
-        LEFT JOIN users u ON u.id = a.user_id LEFT JOIN devices d ON d.id=a.device_id AND d.user_id=a.user_id
+        LEFT JOIN usage_users u ON u.id = a.user_id LEFT JOIN usage_devices d ON d.id=a.device_id AND d.user_id=a.user_id
         ORDER BY a.last_seen_at DESC,a.device_id,a.client_ip,a.client_ua LIMIT ?
 	`, subscriptionsOnly, limit)
 	if err != nil {

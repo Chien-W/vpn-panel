@@ -144,3 +144,57 @@ test("connection states use node observations; source windows compose with devic
   ctx.renderIP({...data,monitor:{at:at-60}});
   assert.deepEqual(states(),["待确认","待确认","待确认","已禁用"]);
 });
+
+test("removal confirms the scope, cancels safely and sends one request", async () => {
+  const nodes = {}, sent = [];
+  const byId = id => nodes[id] ??= new E();
+  const document = {getElementById:byId, createElement:()=>new E(), querySelectorAll:()=>[]};
+  const ctx = vm.createContext({document, Option:E, setInterval(){}, fetch:()=>new Promise(()=>{})});
+  for (const f of ["monitor","app"]) vm.runInContext(fs.readFileSync(__dirname+"/dist/"+f+".js","utf8"),ctx);
+  ctx.refreshAll = async () => {};
+  ctx.toast = () => {};
+  ctx.apiFetch = async (path,opts) => sent.push([path,opts.method]);
+  const dialog = byId("delete-dialog");
+  dialog.showModal = () => dialog.open = true;
+  dialog.close = () => dialog.open = false;
+  const d = {id:4, label:"tablet", primary:true};
+  const u = {id:7, username:String(7), devices:[d]};
+  const panel = ctx.devicePanel(u);
+  const deviceName = panel.children[0].children[1].children[0];
+  assert.equal(deviceName.textContent, d.label);
+  assert.equal(deviceName.children.length, 0);
+  const remove = panel.children[0].children[1].children.at(-1);
+  assert.equal(remove.textContent,"删除");
+  remove.click();
+  assert.match(byId("delete-detail").textContent,/原始订阅/);
+  byId("delete-cancel").onclick();
+  assert.equal(dialog.open,false);
+  assert.equal(sent.length,0);
+  remove.click();
+  const submit = byId("delete-confirm");
+  await Promise.all([submit.onclick(),submit.onclick()]);
+  assert.deepEqual(sent,[["/api/v1/users/7/devices/4","DELETE"]]);
+  ctx.confirmRemoval(u);
+  assert.match(byId("delete-detail").textContent,/全部 1 台设备/);
+  await submit.onclick();
+  assert.deepEqual(sent[1],["/api/v1/users/7","DELETE"]);
+  assert.doesNotThrow(()=>ctx.devicePanel({...u,devices:[]}));
+});
+
+test("archived devices appear in usage and history only", () => {
+  const nodes = {};
+  const byId = id => nodes[id] ??= new E();
+  const document = {getElementById:byId, createElement:()=>new E(), querySelectorAll:()=>[]};
+  const ctx = vm.createContext({document, Option:E, setInterval(){}, fetch:()=>new Promise(()=>{})});
+  for (const f of ["monitor","app"]) vm.runInContext(fs.readFileSync(__dirname+"/dist/"+f+".js","utf8"),ctx);
+  const at = Math.floor(Date.now()/1000);
+  const archived = {id:3,user_id:2,deleted:true,label:"tablet",today:[3,4],month:[3,4],total:[3,4]};
+  ctx.renderIP({monitor:{at}, devices:[archived],interval:15,
+    connections:[{device_id:3,started:at-30,seen:at,active:false}]});
+  assert.equal(byId("b-online").textContent,"0");
+  assert.equal(byId("monitor-device").children.length,1);
+  for (const mode of ["bytes","history","live","overview"]) {
+    vm.runInContext('monitorMode="'+mode+'";renderMonitor()',ctx);
+    assert.equal(byId("monitor-device").children.length,["bytes","history"].includes(mode)?2:1);
+  }
+});

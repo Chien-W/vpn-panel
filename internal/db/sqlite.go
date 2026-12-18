@@ -205,5 +205,28 @@ func (s *Store) migrateDeviceSamples() error {
 			return err
 		}
 	}
+	// Preserve ownership before ON DELETE SET NULL clears the live foreign key.
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('traffic_samples') WHERE name='archived_user_id')").Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		if _, err = tx.Exec("ALTER TABLE traffic_samples ADD COLUMN archived_user_id INTEGER"); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec(`
+CREATE TRIGGER IF NOT EXISTS archive_user BEFORE DELETE ON users BEGIN
+ INSERT INTO deleted_users VALUES(OLD.id, OLD.username);
+ UPDATE traffic_samples SET archived_user_id=OLD.id WHERE user_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS archive_device AFTER DELETE ON devices BEGIN
+ INSERT INTO deleted_devices VALUES(OLD.id, OLD.user_id, OLD.label, OLD.is_primary);
+ UPDATE device_sessions SET active=0 WHERE device_id=OLD.id AND active=1;
+ UPDATE users SET sub_token=lower(hex(randomblob(24))),xray_uuid=lower(hex(randomblob(16))),
+   hy2_password='',routes='{}',updated_at=CURRENT_TIMESTAMP
+ WHERE OLD.is_primary=1 AND id=OLD.user_id;
+END;`); err != nil {
+		return err
+	}
 	return tx.Commit()
 }

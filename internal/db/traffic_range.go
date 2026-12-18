@@ -16,7 +16,7 @@ func (s *Store) SampleHours(from, through time.Time, userID, deviceID int64) ([]
  SELECT substr(sampled_at,12,2),sum(downlink_bytes),sum(uplink_bytes)
  FROM traffic_samples
  WHERE sampled_at >= ? AND sampled_at < ?
-   AND user_id > 0 AND (? = 0 OR user_id = ?) AND (?=0 OR device_id=?)
+   AND coalesce(user_id,archived_user_id) > 0 AND (? = 0 OR coalesce(user_id,archived_user_id) = ?) AND (?=0 OR device_id=?)
  GROUP BY substr(sampled_at,12,2)`,
 		from.Format(minute), through.Add(time.Minute).Format(minute), userID, userID, deviceID, deviceID)
 	if err != nil {

@@ -30,6 +30,7 @@ collector:
   hysteria_secret: ""
 
 syncer:
+  hysteria_auth_listen: ""  # 动态认证使用独立回环地址，如 127.0.0.1:18081。留空仅支持原有静态配置核对。
   routes:
     primary: {account_suffix: "-primary", outbound: primary, storage_key: Primary}
     secondary: {account_suffix: "-secondary", outbound: secondary, storage_key: Secondary}

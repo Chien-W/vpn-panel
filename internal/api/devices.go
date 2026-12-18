@@ -12,6 +12,30 @@ import (
 	"vpn-panel/internal/db"
 )
 
+func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
+	uid, userErr := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	did, deviceErr := strconv.ParseInt(r.PathValue("device"), 10, 64)
+	if userErr != nil || deviceErr != nil || uid <= 0 || did <= 0 {
+		writeJSON(w, 400, map[string]string{"error": "用户或设备编号无效"})
+		return
+	}
+	a := audit(r)
+	err := s.changeUsers(r, func(p *db.Store) error {
+		if err := a.resolve(p, uid, did); err != nil {
+			return err
+		}
+		a.Detail = "已删除设备并撤销订阅链接和节点凭据"
+		return p.DeleteDevice(uid, did)
+	})
+	if a.Reason == "not_found" {
+		writeJSON(w, 404, map[string]string{"error": "该用户下没有此设备"})
+	} else if err != nil {
+		writeJSON(w, 409, map[string]string{"error": "设备删除未完成，请检查线路同步状态"})
+	} else {
+		writeJSON(w, 200, map[string]string{"status": "ok"})
+	}
+}
+
 func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 	uid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	create := r.Method == http.MethodPost

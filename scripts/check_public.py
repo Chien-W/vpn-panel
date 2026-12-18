@@ -20,7 +20,7 @@ SPECIAL = {
 SOURCE = {".go", ".md", ".py", ".html", ".css", ".js", ".cjs", ".svg"}
 RULES = {
     "邮箱或带身份的地址": r"[\w.+-]+@[\w-]+",
-    "本机路径": r"/(?:Users|home|root)/|[a-z]:[\\/]Users[\\/]",
+    "本机路径": r"(?<!/api/v1)/[Uu]sers/|/(?:home|root)/|[a-z]:[\\/]Users[\\/]",
     "密钥或令牌": r"-----BEGIN [A-Z ]*(?:KEY|CERTIFICATE)|(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-)[\w-]{12,}|"
                  r"AKIA[A-Z0-9]{16}|Bearer\s+[\w./+=-]{10,}|ssh-(rsa|ed25519)\s+\S{20,}",
     "疑似账号或凭据": r"""(?<![\w])(?:[\w-]*[_-])?(?:user(?:name)?|account|login|pass(?:word|wd)?|pwd|"""

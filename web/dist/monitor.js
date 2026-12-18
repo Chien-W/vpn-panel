@@ -49,10 +49,14 @@ function networkName(row) {
 function monitorView(on) {
   monitorRefreshFailed = false;
   monitorData = on;
+  const devices = (on.devices || []).filter(d => !d.deleted);
+  if (!devices.some(d => d.id === sourceDevice)) sourceDevice = 0;
+  byId("b-online").textContent = String(devices.length);
+  renderMonitor();
+}
+function updateMonitorPickers(on, devices) {
   const picker = byId("monitor-device");
   const chosen = picker.value;
-  const devices = on.devices || [];
-  if (!devices.some(d => d.id === sourceDevice)) sourceDevice = 0;
   const options = devices.map(d => new Option(d.user + " / " + d.label, String(d.id)));
   picker.replaceChildren(new Option("全部设备", ""), ...options);
   if (devices.some(d => String(d.id) === chosen)) picker.value = chosen;
@@ -61,12 +65,13 @@ function monitorView(on) {
   const users = on.user_totals || [];
   userPicker.replaceChildren(new Option("全部用户",""), ...users.map(u=>new Option(u.user,String(u.user_id))));
   if (users.some(u => String(u.user_id) === uid)) userPicker.value = uid;
-  byId("b-online").textContent = String(devices.length);
-  renderMonitor();
 }
 function renderMonitor() {
   if (!monitorData) return;
-  const { devices = [], monitor: m, connections, sessions, interval } = monitorData;
+  const { monitor: m, connections, sessions, interval } = monitorData;
+  const history = monitorMode === "bytes" || monitorMode === "history";
+  const devices = (monitorData.devices || []).filter(d => history || !d.deleted);
+  updateMonitorPickers(monitorData, devices);
   const id = Number(byId("monitor-device").value);
   const grouped = monitorMode === "bytes" && usageGroup === "user";
   const uid = Number(byId("usage-user").value);
@@ -88,6 +93,7 @@ function renderMonitor() {
   const totals = [0,0];
   let measured = false;
   for (const d of selection) {
+    if (d.deleted) continue;
     const addresses = new Set(live.filter(c => c.device_id === d.id && c.ip && !c.self).map(c => c.ip));
     if (addresses.size > 1) alerts.push(d.user + " / " + d.label + " 同时出现 " + addresses.size + " 个来源 IP，可能与双栈、切网或共享凭据有关");
     const rate = m.rates?.[d.id];
@@ -104,7 +110,7 @@ function renderMonitor() {
   const speed = b => measured && !stale ? fmtBytes(b) + "/s" : "—";
   const stats = byId("monitor-stats");
   stats.replaceChildren();
-  for (const [name,value] of [["在线凭据", (uncertain ? (active.size ? "≥ " + active.size : "—") : active.size) + " / " + selection.length],
+  for (const [name,value] of [["在线凭据", (uncertain ? (active.size ? "≥ " + active.size : "—") : active.size) + " / " + selection.filter(d=>!d.deleted).length],
     ["下行速率",speed(totals[1])],["上行速率",speed(totals[0])]]) {
     const box = stats.appendChild(el("div","card"));
     box.append(el("div","muted",name),el("strong","mono",value));
@@ -166,7 +172,7 @@ function renderMonitor() {
     for (const d of rows) {
       const tr = deviceRow(d);
       if (mode === "bytes") {
-        const rate = !stale && (grouped ? d.rate : m.rates?.[d.id]);
+        const rate = !stale && !d.deleted && (grouped ? d.rate : m.rates?.[d.id]);
         activityCell(tr,rate ? "↓ " + speed(rate[1]) : "—",rate ? "↑ " + speed(rate[0]) : "",true);
         for (const pair of [d.today,d.month,d.total]) {
           activityCell(tr, "↓ " + fmtBytes(pair[1]), "↑ " + fmtBytes(pair[0]),true);
@@ -236,6 +242,7 @@ function initMonitor() {
   document.querySelectorAll("#monitor-tabs button").forEach(b => b.addEventListener("click", () => {
     monitorMode = b.dataset.mode;
     renderMonitor();
+    if (monitorData && monitorMode === "overview") renderFetches(monitorData);
   }));
   let loading = false;
   setInterval(async () => {
@@ -256,6 +263,7 @@ let usagePanel;
 function usageRows(users, devices, rates) {
   const groups = new Map(users.map(u => [u.user_id, {...u, count: 0}]));
   for (const device of devices) {
+    if (device.deleted) continue;
     const group = groups.get(device.user_id);
     if (!group) continue;
     group.count++;

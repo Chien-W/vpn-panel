@@ -28,8 +28,11 @@ go run ./cmd/server
 
 进入「用户与订阅 → 管理设备」，为每台设备创建并导入单独的订阅。默认设备沿用原链接和各条线路的认证信息。共用旧配置的客户端会一起停用，迁移时先给各设备分发独立链接，确认连接后再禁用旧配置。
 
-- 禁用会停止下发配置，从受管 Xray 和 Hysteria2 中移除凭据并重启服务，已建立的连接随之断开。其他设备需重连。启用可恢复原有凭据，凭据泄露时请使用换密并重新导入。
+- 禁用后停止下发订阅并拒绝该凭据新建连接。Hysteria2 会定向断开相关会话。Xray 移除用户后，已经建立的连接可能持续传输到关闭。启用可恢复原有凭据，凭据泄露时请使用换密并重新导入。
 - 账号开关覆盖其下全部设备。单独禁用的设备不会随账号恢复。每台设备的计数按账号汇总。改名无需重启服务。
+- 在「管理设备」中删除单台设备会撤销它的订阅链接与节点凭据。删除默认设备后原始链接永久失效，重启不会补建。删掉最后一台设备后仍可在该账号下新增设备。
+- 「删除用户」会一并撤销该账号下的所有设备。两种删除均需弹窗确认。动态同步保留其他设备的连接。只需临时停用时请选「禁用」。
+- 删除后，流量统计和历史记录保留带「已删除」标记的名称与编号，审计和明细仍按原期限保留。重新创建同名用户或设备会分配新编号，历史用量独立计算。
 - 生产环境须启用线路同步。变更前会比对运行配置文件，服务检查失败时尝试回滚。请核对操作结果，失败时不能假定权限已撤销。
 
 订阅来源按最近拉取时间筛选，默认近 7 天，可切换至近 30 天和近 90 天。时间范围按服务器当前时间向前滚动，支持同时按设备筛选。拉取次数与首次时间为该来源的历史累计信息。超过 90 天未拉取的来源不再显示，后台每 6 小时清理一次。
@@ -69,7 +72,7 @@ Linux amd64 输出文件为 `bin/vpn-panel-linux-amd64`。前端源文件在 [we
 
 1. 将构建产物安装到 `/opt/vpn-panel/vpn-panel`。复制 [配置示例](config.example.yaml) 到 `/etc/vpn-panel/config.yaml`，设置 `server.dev_mode: false`，保持 `syncer.enabled: false`，数据库使用独立的绝对路径。管理服务默认只监听回环地址。
 2. 根据实际线路编辑 [订阅模板示例](deploy/clash.template.yaml.example)，配置 `subscription.template_path`。示例只演示三条线路，域名、证书名称、端口、传输方式和入站标签需要与服务端一致。
-3. 按 [systemd 服务示例](deploy/vpn-panel.service) 安装并启动面板，通过内网完成管理员初始化。服务账户需要能读写数据库和受管配置、执行 Xray 配置校验并重启指定服务。示例以 root 运行，请严格限制管理入口。
+3. 按 [systemd 服务示例](deploy/vpn-panel.service) 安装并启动面板，通过内网完成管理员初始化。服务账户需要能读写数据库和 Xray 配置、读取 Hysteria2 配置、执行 Xray 校验及本机管理命令。示例以 root 运行，请严格限制管理入口。
 4. 为 Xray 启用 StatsService、用户和入站上下行统计。为 Hysteria2 启用带密钥的 trafficStats。统计端口仅监听回环地址，按实际地址填写 `collector`。示例默认每 300 秒采集一次。
 5. 接管已有服务前，备份 SQLite 和服务配置。将已有账户与面板记录逐一对应。保留旧凭据时需在用户的 `routes` 中配置入站 UUID 和两条线路的认证信息，结构见 [Routes](internal/db/routes.go)。面板不会自动导入已有服务的用户。
 
@@ -79,7 +82,29 @@ Linux amd64 输出文件为 `bin/vpn-panel-linux-amd64`。前端源文件在 [we
 
 检查会比对生成结果与现有配置，校验 Xray 并尝试渲染订阅。检查期间不替换线路配置，也不重启服务。若提示差异，先核对目标入站的客户端列表、邮箱、流控参数和 Hysteria2 规则。
 
-一致后将 `syncer.enabled` 设为 `true` 并重启面板。创建、启停或删除用户会重写受管入站和 Hysteria2 用户列表，并重启相关服务，现有连接可能短暂中断。同步器支持 Hysteria2 的 `userpass` 认证和按 `auth.id` 分流到两个可配置出站的规则，末条为 `reject`。其他拓扑需要先调整同步器。
+### 动态更新节点凭据
+
+先在维护窗口内完成一次切换。准备好旧配置备份，逐个切换并验证节点。首次启用管理接口和更改认证方式需要重启相应节点。日常修改用户和设备时，面板只同步发生变化的凭据，不再调用服务重启命令。
+
+1. 两个 Xray 实例的 `api.listen` 使用各自独立的回环 IP 和端口，`api.services` 同时开启 `StatsService` 与 `HandlerService`。每个受管 VLESS 入站的用户邮箱须唯一。确认 Linux 版 Xray 支持 `api inbounduser`、`api adu` 和 `api rmu`。运行态用户和磁盘配置不一致会阻止变更。
+2. 保留 Hysteria2 的监听、出站、证书及带密钥的本机统计接口。将原静态认证和逐用户 ACL 整段替换成下方配置。出站名必须与面板的 `syncer.routes` 一致。
+
+```yaml
+auth:
+  type: http
+  http:
+    url: "http://127.0.0.1:18081/auth"
+acl:
+  rules:
+    - {outbound: primary, match: 'auth.id startsWith "p/"'}
+    - {outbound: secondary, match: 'auth.id startsWith "s/"'}
+    - {outbound: reject}
+```
+
+3. 将 `syncer.hysteria_auth_listen` 设为与上方一致的独立回环地址。核对 `collector.hysteria_api_url` 和 `collector.hysteria_secret`。先启动面板的认证监听，再切换 Hysteria2。此端口不得通过公网或管理站代理。面板不可用时，新的 Hysteria2 登录会失败。客户端继续使用原来的账号和密码。
+4. 再次执行 `-check-sync` 检查文件，并在隔离测试账号上核对两种协议和两个出口。确认完成切换后启用 `syncer.enabled`。旧静态配置仅支持预检，未完成迁移时面板会拒绝相关权限变更。Xray 操作后会回读凭据。更新失败时尝试恢复磁盘和运行态，已断开的会话需自行重连。遇到异常退出或恢复失败时，在继续操作前核对数据库、运行态和磁盘配置。
+
+可选集成测试使用独立 Linux 网络命名空间、回环网络和临时目录。将两个可执行文件放在 `/check/xray` 与 `/check/hysteria`，设置 `PANEL_ISOLATED_TEST=1` 后执行 `go test -count=1 -run TestLiveServices ./internal/syncer`。测试使用随机凭据，与生产服务隔离。
 
 ## HTTPS 订阅与管理入口
 

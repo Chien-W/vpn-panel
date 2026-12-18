@@ -31,6 +31,9 @@ class Checks(unittest.TestCase):
                 self.assertNotIn(sample, str(error.exception))
 
     def test_public_examples(self):
+        RULES["inspect"]("DELETE /api/v1/users/{id}/devices/{device}", "route")
+        with self.assertRaises(SystemExit):
+            RULES["inspect"]("/api/v1/users/7 " + "/users" + "/demo", "path")
         RULES["inspect"]("https://docs.example.org 192.0.2.1 2001:db8::1", "example")
         RULES["identity"]("demo <123+demo" + "@users.noreply.github.com>")
         with self.assertRaises(SystemExit):

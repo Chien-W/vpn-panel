@@ -3,14 +3,15 @@ package syncer
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"text/template"
-	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -20,6 +21,7 @@ import (
 
 type Syncer struct {
 	mu      sync.Mutex
+	hy      *hyLive
 	cfg     config.SyncerConfig
 	subCfg  config.SubConfig
 	xrayBin string
@@ -36,10 +38,12 @@ type stagedFile struct {
 	origRaw     []byte
 	origPerm    os.FileMode
 	serviceName string
+	tags        []string
+	installed   []byte
 }
 
 // SyncAll serializes config sync, stages & validates ALL target configs before replacing any file,
-// preserves original file permissions, verifies service health after restart, and rolls back all on failure.
+// preserves original file permissions, checks runtime credentials, and rolls back on failure.
 func (s *Syncer) SyncAll(users []db.User) error {
 	return s.Apply(users, false, func() error { return nil })
 }
@@ -84,7 +88,22 @@ func (s *Syncer) Apply(users []db.User, preview bool, commit func() error) error
 		staged = append(staged, sfSecondary)
 	}
 
-	if s.cfg.HysteriaConfig != "" {
+	if s.cfg.HysteriaConfig != "" && s.cfg.HysteriaAuthListen != "" {
+		if err := s.checkHy(); err != nil {
+			return err
+		}
+		if !preview && s.hy == nil {
+			return errors.New("Hysteria2 动态认证尚未启动")
+		}
+		if active, err := credentials(enabled); err != nil {
+			return err
+		} else if preview && s.hy != nil && !maps.Equal(*s.hy.current.Load(), active) {
+			return errors.New("Hysteria2 credentials differ from database")
+		}
+	} else if s.cfg.HysteriaConfig != "" {
+		if !preview {
+			return fmt.Errorf("Hysteria2 动态认证尚未配置，已取消变更")
+		}
 		sfHy2, err := s.stageHysteria(s.cfg.HysteriaConfig, s.cfg.HysteriaService, enabled)
 		if err != nil {
 			return fmt.Errorf("stage hysteria2: %w", err)
@@ -104,47 +123,7 @@ func (s *Syncer) Apply(users []db.User, preview bool, commit func() error) error
 		}
 		return nil
 	}
-	// Phase 2: Atomic swap & restart with full rollback on any error
-	var applied []*stagedFile
-	rollbackAll := func(cause error) error {
-		var rbErrs []string
-		for _, sf := range applied {
-			if wErr := os.WriteFile(sf.cfgPath, sf.origRaw, sf.origPerm); wErr != nil {
-				rbErrs = append(rbErrs, fmt.Sprintf("restore %s: %v", sf.cfgPath, wErr))
-			}
-			if rErr := exec.Command("systemctl", "restart", sf.serviceName).Run(); rErr != nil {
-				rbErrs = append(rbErrs, fmt.Sprintf("restart %s: %v", sf.serviceName, rErr))
-			}
-		}
-		if len(rbErrs) > 0 {
-			return fmt.Errorf("%w (rollback errors: %s)", cause, strings.Join(rbErrs, "; "))
-		}
-		return fmt.Errorf("%w (all configs rolled back)", cause)
-	}
-
-	for _, sf := range staged {
-		if current, err := os.ReadFile(sf.cfgPath); err != nil || !bytes.Equal(current, sf.origRaw) {
-			return rollbackAll(fmt.Errorf("concurrent configuration change"))
-		}
-		if err := os.Rename(sf.tmpPath, sf.cfgPath); err != nil {
-			return rollbackAll(fmt.Errorf("swap %s: %w", sf.cfgPath, err))
-		}
-		sf.tmpPath = ""
-		applied = append(applied, sf)
-
-		if err := exec.Command("systemctl", "restart", sf.serviceName).Run(); err != nil {
-			return rollbackAll(fmt.Errorf("restart %s: %w", sf.serviceName, err))
-		}
-		time.Sleep(time.Second)
-		out, err := exec.Command("systemctl", "is-active", sf.serviceName).Output()
-		if err != nil || strings.TrimSpace(string(out)) != "active" {
-			return rollbackAll(fmt.Errorf("service %s not active after restart", sf.serviceName))
-		}
-	}
-	if err := commit(); err != nil {
-		return rollbackAll(err)
-	}
-	return nil
+	return s.publish(staged, enabled, commit)
 }
 
 func (s *Syncer) stageXrayFile(cfgPath string, targetTags []string, serviceName string, users []db.User) (*stagedFile, error) {
@@ -161,9 +140,15 @@ func (s *Syncer) stageXrayFile(cfgPath string, targetTags []string, serviceName 
 		return nil, err
 	}
 
+	if len(targetTags) == 0 {
+		return nil, errors.New("no managed inbound tags")
+	}
 	tagSet := make(map[string]bool, len(targetTags))
 	matchedTags := make(map[string]bool, len(targetTags))
 	for _, t := range targetTags {
+		if tagSet[t] || t == "" {
+			return nil, errors.New("invalid managed inbound tag")
+		}
 		tagSet[t] = true
 	}
 
@@ -176,6 +161,9 @@ func (s *Syncer) stageXrayFile(cfgPath string, targetTags []string, serviceName 
 		tag, _ := ib["tag"].(string)
 		if !tagSet[tag] {
 			continue
+		}
+		if matchedTags[tag] {
+			return nil, errors.New("duplicate inbound tag")
 		}
 		matchedTags[tag] = true
 		settings, _ := ib["settings"].(map[string]any)
@@ -229,8 +217,10 @@ func (s *Syncer) stageXrayFile(cfgPath string, targetTags []string, serviceName 
 		_ = os.Remove(tmpPath)
 		return nil, err
 	}
-	_ = tmpFile.Chmod(info.Mode().Perm())
-	_ = tmpFile.Close()
+	if err := errors.Join(tmpFile.Chmod(info.Mode().Perm()), tmpFile.Close()); err != nil {
+		os.Remove(tmpPath)
+		return nil, err
+	}
 
 	if _, err := exec.Command(s.xrayBin, "run", "-test", "-format", "json", "-c", tmpPath).CombinedOutput(); err != nil {
 		_ = os.Remove(tmpPath)
@@ -242,8 +232,44 @@ func (s *Syncer) stageXrayFile(cfgPath string, targetTags []string, serviceName 
 		tmpPath:     tmpPath,
 		origRaw:     raw,
 		origPerm:    info.Mode().Perm(),
-		serviceName: serviceName,
+		serviceName: serviceName, tags: targetTags,
 	}, nil
+}
+
+func (s *Syncer) checkHy() error {
+	addr := s.cfg.HysteriaAuthListen
+	if !local(addr) {
+		return errors.New("Hysteria2 动态认证需要独立的本机监听地址")
+	}
+	data, err := os.ReadFile(s.cfg.HysteriaConfig)
+	if err != nil {
+		return err
+	}
+	var doc struct {
+		Auth struct {
+			Type string
+			HTTP struct{ URL string }
+		}
+		ACL struct{ Rules []map[string]any }
+	}
+	if yaml.Unmarshal(data, &doc) != nil || doc.Auth.Type != "http" || doc.Auth.HTTP.URL != "http://"+addr+"/auth" {
+		return errors.New("Hysteria2 未切换到本机 HTTP 认证")
+	}
+	routes := s.cfg.Routes
+	if routes == (config.RoutePair{}) {
+		routes = config.DefaultRoutes()
+	}
+	rules := doc.ACL.Rules
+	if len(rules) != 3 || !maps.Equal(rules[2], map[string]any{"outbound": "reject"}) {
+		return errors.New("Hysteria2 缺少默认拒绝规则")
+	}
+	for i, route := range []config.Route{routes.Primary, routes.Secondary} {
+		expr := []string{`auth.id startsWith "p/"`, `auth.id startsWith "s/"`}[i]
+		if !maps.Equal(rules[i], map[string]any{"outbound": route.Outbound, "match": expr}) {
+			return errors.New("Hysteria2 动态路由规则不一致")
+		}
+	}
+	return nil
 }
 
 func (s *Syncer) stageHysteria(cfgPath, serviceName string, users []db.User) (*stagedFile, error) {
@@ -279,8 +305,10 @@ func (s *Syncer) stageHysteria(cfgPath, serviceName string, users []db.User) (*s
 		_ = os.Remove(tmpPath)
 		return nil, err
 	}
-	_ = tmpFile.Chmod(info.Mode().Perm())
-	_ = tmpFile.Close()
+	if err := errors.Join(tmpFile.Chmod(info.Mode().Perm()), tmpFile.Close()); err != nil {
+		os.Remove(tmpPath)
+		return nil, err
+	}
 
 	return &stagedFile{
 		cfgPath:     cfgPath,

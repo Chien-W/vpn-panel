@@ -64,6 +64,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/v1/online", s.requireAuth(http.HandlerFunc(s.handleOnline)))
 	s.mux.Handle("POST /api/v1/users/{id}/devices", s.manage("device.create", s.handleDevice))
 	s.mux.Handle("PATCH /api/v1/users/{id}/devices/{device}", s.manage("device.update", s.handleDevice))
+	s.mux.Handle("DELETE /api/v1/users/{id}/devices/{device}", s.manage("device.delete", s.handleDeleteDevice))
 	s.mux.Handle("POST /api/v1/users/{id}/devices/{device}/link", s.manage("sub.view", s.handleDeviceLink))
 	s.mux.Handle("GET /api/v1/users", s.requireAuth(http.HandlerFunc(s.handleListUsers)))
 	s.mux.Handle("POST /api/v1/users", s.manage("user.create", s.handleCreateUser))
@@ -348,6 +349,9 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	onlineMap := s.scheduler.OnlineSnapshot()
 	for i := range users {
+		if users[i].Devices == nil {
+			users[i].Devices = []db.Device{}
+		}
 		if onlineMap[users[i].Username] > 0 {
 			users[i].Online = true
 		}
@@ -494,7 +498,7 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		a.Detail = "已撤销该用户的全部设备和订阅链接"
 		return pending.DeleteUser(id)
 	}); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "用户删除未完成，请检查用户和线路同步状态"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})

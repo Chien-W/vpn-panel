@@ -131,7 +131,7 @@ func hyObservations(online map[string]int, addresses map[string]map[string]strin
 			continue
 		}
 		route := "hy-primary"
-		if u.Hy(true).Name == id {
+		if name := u.Hy(true).Name; name == id || "s/"+name == id {
 			route = "hy-secondary"
 		}
 		counts := map[string]int{}

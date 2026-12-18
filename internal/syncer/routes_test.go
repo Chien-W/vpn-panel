@@ -53,14 +53,26 @@ func TestLegacyRoutes(t *testing.T) {
 func TestSyncPreviewAndRollback(t *testing.T) {
 	d := t.TempDir()
 	file := filepath.Join(d, "routes.json")
-	ctl := filepath.Join(d, "systemctl")
-	// Use a private PATH so tests can never restart a host service.
+	ctl := filepath.Join(d, "xray")
 	t.Setenv("PATH", d)
-	script := []byte("#!/bin/sh\nif [ \"$1\" = is-active ]; then echo active; fi\n")
+	t.Setenv("STATE", filepath.Join(d, "state"))
+	script := []byte(`#!/bin/sh
+set -eu
+case "$1:$2" in
+ run:-test) ;;
+ api:inbounduser)
+   printf '{"users":[{"email":"owner%s","account":{"id":"one"}}' '@vpn'
+   if test -s "$STATE"; then printf ',{"email":"guest%s","account":{"id":"two"}}' '@vpn'; fi
+   echo ']}';;
+ api:adu) if test -z "${NO_CHANGE:-}"; then echo yes >"$STATE"; fi;;
+ api:rmu) : >"$STATE";;
+ *) exit 1;;
+esac
+`)
 	if err := os.WriteFile(ctl, script, 0700); err != nil {
 		t.Fatal(err)
 	}
-	start := `{"inbounds":[{"tag":"entry","settings":{"clients":[{"id":"one","email":"owner@vpn","level":0}]}}]}`
+	start := `{"api":{"listen":"127.0.0.1:18080","services":["HandlerService"]},"inbounds":[{"tag":"entry","settings":{"clients":[{"id":"one","email":"owner` + "@vpn" + `","level":0}]}}]}`
 	if err := os.WriteFile(file, []byte(start), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +95,14 @@ func TestSyncPreviewAndRollback(t *testing.T) {
 	if err != nil || string(data) != start {
 		t.Fatal("failed to restore config", err)
 	}
+	t.Setenv("NO_CHANGE", "yes")
+	if err := sy.SyncAll(both); err == nil {
+		t.Fatal("CLI success without adding the user must not commit")
+	}
+	if err := sy.Apply([]db.User{owner}, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NO_CHANGE", "")
 	if err := sy.SyncAll(both); err != nil {
 		t.Fatal(err)
 	}

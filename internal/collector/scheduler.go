@@ -79,6 +79,8 @@ func (s *Scheduler) collectOnce(ctx context.Context) {
 		xr[u.Username] = u
 		hy[u.Hy(false).Name] = u
 		hy[u.Hy(true).Name] = u
+		hy["p/"+u.Hy(false).Name] = u
+		hy["s/"+u.Hy(true).Name] = u
 	}
 	m := Monitor{At: now.Unix(), Rates: map[int64][2]int64{}}
 	next := counters{}

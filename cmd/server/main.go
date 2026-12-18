@@ -87,6 +87,17 @@ func main() {
 	sched := collector.NewScheduler(cfg.Collector, store, cfg.Syncer.HysteriaService)
 	syncEngine := syncer.New(cfg.Syncer, cfg.Sub, cfg.Collector.XrayBin, cfg.Server.DevMode)
 
+	if cfg.Syncer.HysteriaAuthListen != "" {
+		users, err := store.Principals()
+		if err != nil {
+			log.Fatal(err)
+		}
+		listener, err := syncEngine.StartAuth(cfg.Collector, users)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer listener.Close()
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 

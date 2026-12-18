@@ -27,7 +27,20 @@ CREATE TRIGGER IF NOT EXISTS primary_device AFTER INSERT ON users
 BEGIN
  INSERT INTO devices(user_id,label,is_primary) VALUES(NEW.id,'默认设备',1);
 END;
-INSERT OR IGNORE INTO devices(user_id,label,is_primary) SELECT id,'默认设备',1 FROM users;
+CREATE TABLE IF NOT EXISTS deleted_devices (
+ id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, label TEXT NOT NULL, is_primary INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS deleted_by_user ON deleted_devices(user_id,is_primary);
+CREATE TABLE IF NOT EXISTS deleted_users (id INTEGER PRIMARY KEY, username TEXT NOT NULL);
+CREATE VIEW IF NOT EXISTS usage_devices AS
+ SELECT id,user_id,label,is_primary,enabled,0 AS deleted FROM devices
+ UNION ALL SELECT id,user_id,label || '（已删除 #' || id || '）',is_primary,0,1 FROM deleted_devices;
+CREATE VIEW IF NOT EXISTS usage_users AS
+ SELECT id,username,enabled,0 AS deleted FROM users
+ UNION ALL SELECT id,username || '（已删除 #' || id || '）',0,1 FROM deleted_users;
+INSERT OR IGNORE INTO devices(user_id,label,is_primary)
+ SELECT id,'默认设备',1 FROM users u WHERE NOT EXISTS (
+ SELECT 1 FROM deleted_devices WHERE user_id=u.id AND is_primary=1);
 `
 
 const fetchSchema = `
@@ -41,7 +54,7 @@ CREATE TABLE IF NOT EXISTS device_fetches (
 CREATE INDEX IF NOT EXISTS idx_device_seen ON device_fetches(last_seen_at DESC);
 INSERT OR IGNORE INTO device_fetches
  SELECT c.user_id,COALESCE(d.id,0),c.client_ip,c.client_ua,c.last_seen_at,c.first_seen_at,c.fetch_count
- FROM subscription_clients c LEFT JOIN devices d ON c.user_id=d.user_id AND d.is_primary=1;
+ FROM subscription_clients c LEFT JOIN usage_devices d ON c.user_id=d.user_id AND d.is_primary=1;
 `
 
 type Device struct {
@@ -142,6 +155,18 @@ func (s *Store) UpdateDevice(uid, id int64, label *string, enabled *bool, renew 
 		}
 	}
 	_, err := c.Exec("UPDATE devices SET label=coalesce(?,label),enabled=coalesce(?,enabled) WHERE id=? AND user_id=?", label, enabled, id, uid)
+	return err
+}
+
+func (s *Store) DeleteDevice(uid, id int64) error {
+	res, err := s.userConn().Exec("DELETE FROM devices WHERE user_id=? AND id=?", uid, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return sql.ErrNoRows
+	}
 	return err
 }
 
